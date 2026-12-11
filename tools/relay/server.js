@@ -9,8 +9,8 @@
 // Protocol 2, rooms of up to 8 players (the web build's own; see "Rooms" below):
 //   ws(s)://<server>/relay?v=2&role=host&room=482913   Network Game > Host
 //   ws(s)://<server>/relay?v=2&role=join&room=482913   Network Game > Connect, room code as the address
-// The relay keeps the beat: every 33 1/3 ms (30 per second) it sends each player one frame holding the newest input of
-// every player, so nobody waits for the slowest connection.
+// Every 33 1/3 ms the relay sends each player the same frame, draining each input queue in order.
+// A slow connection does not hold up the beat.
 //
 // Protocol 1, two players (older game pages): the relay pairs host and guest and copies binary frames
 // from one to the other unchanged. The game's own lockstep protocol (handshake, random table, one
@@ -43,6 +43,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const { WebSocketServer, WebSocket } = require('ws');
+const RoomInputQueue = require('./room-input.js');
 const { createPacks } = require('./packs.js');
 const { createHf } = require('./hf.js');
 const { createHoc } = require('./hoc.js');
@@ -362,11 +363,9 @@ function createRelay(overrides = {}) {
   // and its player names; LOBBY lists the players to everyone. The host sends START with the setup
   // every game needs (the random table); STARTED gives every game the final list of players, whose
   // position is the player's index, and once every game is READY (or after startGraceMs) the beat
-  // begins: every tickMs, FRAME with the input of each player. The inputs a player sent since the
-  // last beat are merged (OR: a key held in any of them is held, so a quick tap is never lost), and
-  // the newest of them stays his input on the following beats while no news comes, without its
-  // one-shot events (byte 0); after repeatLimit beats without news the player counts as having
-  // released every key. Games send their input as soon as it changes. Every game runs exactly the
+  // begins. Each FRAME takes the next input change per player, in order. After the queue drains,
+  // held keys repeat without one-shot events (byte 0) for up to repeatLimit silent beats.
+  // Silent players then release every key. Games send their input as soon as it changes. Every game runs exactly the
   // frames it receives, in order, so all stay in step whatever their own connection does: a distant
   // player's keys take effect a little later and he sees the game a little later, but nobody waits
   // for him. A game that cannot keep up with the frames is dropped, and the others go on.
@@ -421,7 +420,7 @@ function createRelay(overrides = {}) {
     while (room.members.some((other) => other.id === room.nextId)) room.nextId = (room.nextId % 255) + 1;
     const member = {
       ws, room, id: room.nextId, host: role === 'host', info: null, ready: false,
-      queue: [], last: EMPTY, repeats: 0, present: true, index: -1,
+      input: new RoomInputQueue(ROOM_LIMITS.queue), present: true, index: -1,
     };
     room.nextId = (room.nextId % 255) + 1;
     room.members.push(member);
@@ -538,9 +537,7 @@ function createRelay(overrides = {}) {
     }
     if (kind === KIND.input) {
       if (!room.started || member.index < 0 || payload.length > ROOM_LIMITS.input) return CLOSE.protocol;
-      member.queue.push(Buffer.from(payload));
-      // Far more than a beat's worth (the rate limit allows bursts): fold them, keeping the newest last.
-      if (member.queue.length > ROOM_LIMITS.queue) member.queue = [mergeInputs(member.queue.slice(0, -1)), member.queue.at(-1)];
+      member.input.push(payload);
       return null;
     }
     if (kind === KIND.ready) {
@@ -617,17 +614,8 @@ function createRelay(overrides = {}) {
       let input = EMPTY;
       if (member.present) {
         present |= 1 << member.index;
-        const waiting = member.queue.length;
-        if (waiting) {
-          fresh |= 1 << member.index;
-          input = waiting === 1 ? member.queue[0] : mergeInputs(member.queue);
-          member.last = member.queue[waiting - 1];
-          member.queue = [];
-          member.repeats = 0;
-        } else {
-          member.repeats += 1;
-          input = member.repeats > config.repeatLimit ? EMPTY : withoutEvents(member.last);
-        }
+        if (member.input.fresh) fresh |= 1 << member.index;
+        input = member.input.next(config.repeatLimit);
       }
       parts.push(Buffer.from([input.length]), input);
     }
@@ -679,7 +667,7 @@ function createRelay(overrides = {}) {
     }
     if (member.index >= 0 && member.present) {
       member.present = false;
-      member.queue = [];
+      member.input = null;
       const message = packet(KIND.left, Buffer.from([member.index]));
       const players = room.order.filter((other) => other.present).length;
       for (const other of room.order) {
@@ -839,14 +827,6 @@ function mergeInputs(inputs) {
   const merged = Buffer.alloc(Math.max(0, ...inputs.map((input) => input.length)));
   for (const input of inputs) for (let index = 0; index < input.length; index += 1) merged[index] |= input[index];
   return merged;
-}
-
-// A repeated input keeps its held keys but not its one-shot events (byte 0).
-function withoutEvents(input) {
-  if (!input.length || input[0] === 0) return input;
-  const copy = Buffer.from(input);
-  copy[0] = 0;
-  return copy;
 }
 
 function closeWith(ws, [code, reason]) {

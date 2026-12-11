@@ -57,6 +57,7 @@ function network.start(state, host, address)
     network.close(state)
     state.host, state.error, state.received = host, nil, ""
     state.names, state.pending, state.sequence, state.frames = nil, nil, 0, 0
+    state.input_queue, state.last_input = {}, nil
     local started, problem = engine.network(host and "host" or "join", address, state.port)
     if not started then return failed(state, problem) end
     state.phase = "connecting"
@@ -145,11 +146,25 @@ function network.packet(state, input, hp)
     if math.floor(marks / 2) % 2 == 1 then bytes[13] = bytes[13] + 16 end
     return string.char(unpack(bytes))
 end
+-- Polling a delayed peer may take several local input samples per simulation frame.
+-- Keep transitions until they can be sent with that frame's sequence and HP checksum.
+local function capture_input(state, input)
+    local last = state.last_input
+    if last and last.functions == input.functions and last[0] == input[0] and last[1] == input[1]
+        and last[2] == input[2] and last[3] == input[3] then return end
+    local snapshot = {[0] = input[0], input[1], input[2], input[3], functions = input.functions}
+    state.last_input = snapshot
+    if #state.input_queue >= 64 then state.input_queue = {} end
+    state.input_queue[#state.input_queue + 1] = snapshot
+end
 function network.exchange(state, input, hp)
     if state.relay then return room.exchange(state, input, hp) end
+    capture_input(state, input)
     if not state.pending then
+        local sampled = table.remove(state.input_queue, 1) or state.last_input
+        sampled.unlock_bits = input.unlock_bits
         state.sequence = (state.sequence + 1) % 50
-        state.pending = network.packet(state, input, hp)
+        state.pending = network.packet(state, sampled, hp)
         state.deadline = engine.network_time() + timeout
         if not send(state, state.pending) then return nil, state.error end
     end

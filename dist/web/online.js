@@ -27,6 +27,8 @@
   const IN_WORKER = typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope;
   const SCRIPT_URL = !IN_WORKER && root.document && root.document.currentScript && root.document.currentScript.src
     ? root.document.currentScript.src : '';
+  // build-web.sh includes the shared queue before this script in the page and worker bundle.
+  const PlayerInput = typeof RoomInputQueue !== 'undefined' ? RoomInputQueue : require('../../tools/relay/room-input.js');
   const LOAD_STEP = 20; // ms between the ticks that measure how busy the page is (watchLoad)
 
   const STATUS = Object.freeze({ idle: 0, listening: 1, connecting: 2, connected: 3 });
@@ -1073,9 +1075,9 @@
   }
 
   // The beat kept on the host's side (on its page, or in its worker), by the relay's rules
-  // (tools/relay/server.js, "Rooms"): every beat, FRAME with each player's input (the inputs since the
-  // last beat merged; the newest kept, without its one-shot events, while nothing new comes; nothing after
-  // `repeat` beats without news), CHECK passed on as CHECKED, LEFT when a player is gone; the beat begins
+  // (tools/relay/server.js, "Rooms"): FRAME takes one change per player in arrival order. Once drained,
+  // held keys repeat without one-shot events for up to `repeat` silent beats. Then keys clear.
+  // CHECK is passed on as CHECKED, LEFT when a player is gone; the beat begins
   // once every game is READY, or after `grace` ms; a player whose connection falls behind by more than
   // `buffered` bytes is let go. `host`: { id, rules, tickMs, wire(id), toGame(bytes), ticker(callback) }.
   class Beat {
@@ -1083,7 +1085,7 @@
       this.host = host;
       this.rules = host.rules;
       this.tickMs = host.tickMs;
-      this.members = ids.map((id, index) => ({ id, index, present: true, ready: false, queue: [], last: EMPTY, repeats: 0 }));
+      this.members = ids.map((id, index) => ({ id, index, present: true, ready: false, input: new PlayerInput(DIRECT.queue) }));
       this.frame = 0;
       this.ticking = false;
       this.ticks = 0;
@@ -1112,8 +1114,7 @@
       if (this.ended || !member || !member.present) return;
       if (kind === KIND.input) {
         if (payload.length > DIRECT.input) return this.drop(member);
-        member.queue.push(payload);
-        if (member.queue.length > DIRECT.queue) member.queue = [mergeInputs(member.queue.slice(0, -1)), member.queue[member.queue.length - 1]];
+        member.input.push(payload);
       } else if (kind === KIND.bots) {
         // The host's own game alone: the newest goes after the players' inputs of every frame from now on.
         if (id === this.host.id && payload.length <= DIRECT.bots) this.bots = payload;
@@ -1182,17 +1183,8 @@
         let input = EMPTY;
         if (member.present) {
           present |= 1 << member.index;
-          const waiting = member.queue.length;
-          if (waiting) {
-            fresh |= 1 << member.index;
-            input = waiting === 1 ? member.queue[0] : mergeInputs(member.queue);
-            member.last = member.queue[waiting - 1];
-            member.queue = [];
-            member.repeats = 0;
-          } else {
-            member.repeats += 1;
-            input = member.repeats > this.rules.repeat ? EMPTY : withoutEvents(member.last);
-          }
+          if (member.input.fresh) fresh |= 1 << member.index;
+          input = member.input.next(this.rules.repeat);
         }
         parts.push(Uint8Array.of(input.length), input);
       }
@@ -1216,7 +1208,7 @@
       const member = this.member(id);
       if (this.ended || !member || !member.present || id === this.host.id) return;
       member.present = false;
-      member.queue = [];
+      member.input = null;
       const message = packet(KIND.left, Uint8Array.of(member.index));
       for (const other of this.members) if (other.present) this.deliver(other, message);
       if (this.ticking === false && this.members.every((other) => other.ready || !other.present)) this.startBeat();
@@ -1486,19 +1478,6 @@
       at += 3 + payload[at + 2];
     }
     return ids;
-  }
-  // Inputs are bit sets: merged, every bit set in any of them is set (as the relay).
-  function mergeInputs(inputs) {
-    const merged = new Uint8Array(Math.max(0, ...inputs.map((input) => input.length)));
-    for (const input of inputs) for (let index = 0; index < input.length; index += 1) merged[index] |= input[index];
-    return merged;
-  }
-  // A repeated input keeps its held keys but not its one-shot events (byte 0).
-  function withoutEvents(input) {
-    if (!input.length || input[0] === 0) return input;
-    const copy = input.slice();
-    copy[0] = 0;
-    return copy;
   }
   function addSample(samples, value) {
     samples.push(value);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 //
-// Embeds server.js, packs.js, hf.js, hf-room.js, hoc.js, gemini.js and package.json into install-vps.sh (base64, between the "generated" markers),
+// Embeds server.js, room-input.js, packs.js, hf.js, hf-room.js, hoc.js, gemini.js and package.json into install-vps.sh (base64, between the "generated" markers),
 // so that the installer is the only file a server has to download. Run after changing either:
 //
 //   node update-installer.js          rewrite install-vps.sh
@@ -20,7 +20,7 @@ function payload(file) {
 }
 
 function render(installer) {
-  const files = [['write_server_js', 'server.js'], ['write_packs_js', 'packs.js'], ['write_hf_js', 'hf.js'],
+  const files = [['write_server_js', 'server.js'], ['write_room_input_js', 'room-input.js'], ['write_packs_js', 'packs.js'], ['write_hf_js', 'hf.js'],
     ['write_hf_room_js', 'hf-room.js'], ['write_hoc_js', 'hoc.js'], ['write_gemini_js', 'gemini.js'],
     ['write_package_json', 'package.json']];
   let result = installer;

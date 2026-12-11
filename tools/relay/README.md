@@ -2,7 +2,7 @@
 
 Browsers cannot open TCP sockets, so the web build plays network games through this relay over a
 WebSocket. The relay runs rooms of 2 to 8 players named by a numeric code and keeps the beat: 30
-times a second it sends every player one frame holding the newest input of everyone, and each game
+times a second it sends every player one frame holding each player’s next input change, and each game
 runs exactly the frames it receives, so all stay in step and nobody waits for the slowest
 connection. It also serves the original game data and mods (game packs) to game pages. It needs
 Node.js 20 or newer and one dependency ([`ws`](https://github.com/websockets/ws)).

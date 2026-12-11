@@ -137,7 +137,7 @@ test('four players meet, start together and get the same frames on the beat', as
   } finally { await relay.close(); }
 });
 
-test('inputs of one beat merge; without news the newest repeats, then releases', async () => {
+test('a delayed combo preserves key order and releases on both clients; stale held keys expire', async () => {
   // A slow beat, so that the test's messages surely land between two beats.
   const relay = await startRelay({ tickMs: 150, repeatLimit: 2 });
   try {
@@ -160,16 +160,19 @@ test('inputs of one beat merge; without news the newest repeats, then releases',
     assert.deepEqual(frame.inputs[1], [0, 0x10, 0, 0x40]);
     frame = readFrame((await host.next(KIND.frame)).payload);
     assert.deepEqual(frame.inputs[1], []);
-    // A tap (press then release) between two beats still counts on the next beat; the release
-    // (the newest input) is what repeats after it.
-    guest.send(KIND.input, [1, 0x08]);
-    guest.send(KIND.input, [0, 0x00, 0, 0x40]);
-    frame = readFrame((await host.next(KIND.frame)).payload);
-    assert.deepEqual(frame.inputs[1], [1, 0x08, 0, 0x40]);
-    assert.equal(frame.fresh, 0b10);
-    frame = readFrame((await host.next(KIND.frame)).payload);
-    assert.deepEqual(frame.inputs[1], [0, 0x00, 0, 0x40]);
-    assert.equal(frame.fresh, 0);
+    // A single WebSocket delivery after jitter: defend, forward, jump, then tap jump again.
+    // The heartbeat after the first press must not cost an extra frame.
+    const combo = [2, 0, 16, 0, 4, 0, 4, 0];
+    guest.ws.send(Buffer.concat([2, ...combo].map((keys) => packet(KIND.input, Buffer.from([0, 0, 0, keys])))));
+    const first = frame.number + 1;
+    for (const keys of combo) {
+      frame = readFrame((await host.next(KIND.frame)).payload);
+      assert.deepEqual(frame.inputs[1], [0, 0, 0, keys]);
+      assert.equal(frame.fresh, 0b10);
+    }
+    await guest.until(() => guest.frames().some((one) => one.number === frame.number));
+    assert.deepEqual(guest.frames().filter((one) => one.number >= first && one.number <= frame.number)
+      .map((one) => one.inputs[1][3]), combo);
     host.ws.close();
     guest.ws.close();
   } finally { await relay.close(); }

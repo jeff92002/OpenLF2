@@ -14,8 +14,7 @@
 --
 -- An input, at most 16 bytes: byte 1 one-shot events (bits 0 and 1: the unlock words typed; bit 2:
 -- this computer came with the hidden characters unlocked), bytes 2 and 3 the function keys F1-F8
--- and F9 held, then one byte per slot of the computer (recording.pack_keys). Inputs are bit sets:
--- the relay merges those of one beat by OR.
+-- and F9 held, then one byte per slot of the computer (recording.pack_keys). The room plays each change in order.
 local constants = require("base/game/constants")
 local controls = require("base/ui/controls")
 local recording = require("base/game/recording")
@@ -136,7 +135,8 @@ function room.start(state, host, address)
     state.history, state.checks = {}, {}
     state.sent, state.sent_at, state.events, state.late = nil, 0, 0, nil
     state.beat_here, state.bots_remote, state.bots_announced = false, false, false
-    state.offsets, state.offset_next, state.offset_count, state.target = {}, 1, 0, nil
+    state.low_offsets, state.high_offsets, state.offset_next, state.target = {}, {}, 1, nil
+    state.earliest_offset, state.latest_offset = nil, nil
     local started, problem = engine.network(host and "host" or "join", address, state.port)
     if not started then return failed(state, problem) end
     state.phase = "connecting"
@@ -185,18 +185,27 @@ local function note_arrival(state, number, now)
     if state.queue_last - state.queue_first + 1 > busy_backlog or (state.target and offset > state.target + busy_late) then
         return
     end
-    state.offsets[state.offset_next] = offset
-    state.offset_next = state.offset_next % playout_window + 1
-    state.offset_count = math.min(state.offset_count + 1, playout_window)
+    local i, lows, highs = state.offset_next, state.low_offsets, state.high_offsets
+    if i == 1 then
+        -- At wrap, cache the bounds of every remaining suffix of the old window.
+        for j = #lows - 1, 1, -1 do
+            lows[j] = math.min(lows[j], lows[j + 1])
+            highs[j] = math.max(highs[j], highs[j + 1])
+        end
+        state.prefix_low, state.prefix_high = offset, offset
+    else
+        state.prefix_low = math.min(state.prefix_low, offset)
+        state.prefix_high = math.max(state.prefix_high, offset)
+    end
+    lows[i], highs[i] = offset, offset
+    state.offset_next = i % playout_window + 1
+    -- Samples through i are new; samples after i still belong to the previous window.
+    state.earliest_offset = math.min(state.prefix_low, lows[i + 1] or math.huge)
+    state.latest_offset = math.max(state.prefix_high, highs[i + 1] or -math.huge)
 end
 local function update_target(state)
-    local base, latest = math.huge, -math.huge
-    for index = 1, state.offset_count do
-        local offset = state.offsets[index]
-        if offset < base then base = offset end
-        if offset > latest then latest = offset end
-    end
-    if base == math.huge then return end
+    local base, latest = state.earliest_offset, state.latest_offset
+    if not base then return end
     local spread = latest - base
     local wanted = base + math.min(spread + 2, 100)
     if not state.target or wanted > state.target then state.target = wanted

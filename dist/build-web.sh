@@ -196,7 +196,7 @@ docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
 # The page's icon: the project's SVG itself, plus the raster fallbacks rendered from it.
 cp "$repo_root/dist/io.github.openlf2.OpenLF2.svg" "$build_dir/native/icon.svg"
 cp "$repo_root/dist/web/installer-store.js" "$build_dir/native/installer-store.js"
-cp "$repo_root/dist/web/online.js" "$build_dir/native/online.js"
+cat "$repo_root/tools/relay/room-input.js" "$repo_root/dist/web/online.js" > "$build_dir/native/online.js"
 cp "$build_dir/icons/web/favicon.ico" "$build_dir/icons/web/favicon-32.png" \
     "$build_dir/icons/web/apple-touch-icon.png" "$build_dir/native/"
 # The site's app icons (dist/pages/manifest.webmanifest; the "pages" job makes the site an app with dist/pages/make-pwa.py).

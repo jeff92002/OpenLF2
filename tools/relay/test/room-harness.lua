@@ -45,29 +45,9 @@ package.preload["base/i18n/i18n"] = function()
         return text
     end}
 end
-package.preload["base/game/recording"] = function()
-    -- recording.lua's key packing, and a fixed game data checksum.
-    local key_bits = {{"u", 0x80}, {"d", 0x40}, {"l", 0x20}, {"r", 0x10}, {"c", 8}, {"b", 4}, {"f", 2}}
-    local recording = {}
-    function recording.pack_keys(letters)
-        local value = 0
-        for _, bit in ipairs(key_bits) do
-            if letters:find(bit[1], 1, true) then value = value + bit[2] end
-        end
-        return value
-    end
-    function recording.unpack_keys(value)
-        local letters = {}
-        for _, bit in ipairs(key_bits) do
-            if math.floor(value / bit[2]) % 2 == 1 then letters[#letters + 1] = bit[1] end
-        end
-        return table.concat(letters)
-    end
-    function recording.data_checksum() return tonumber(os.getenv("ROOM_DATA_CHECKSUM") or "123456789") end
-    return recording
-end
 local room = require("base/game/room")
 local recording = require("base/game/recording")
+function recording.data_checksum() return tonumber(os.getenv("ROOM_DATA_CHECKSUM") or "123456789") end
 
 local state = room.create({network_profile = string.rep("ab", 32), recording_version = 1})
 local function answer(...) io.write("R ", table.concat({...}, " "), "\n"); io.flush() end

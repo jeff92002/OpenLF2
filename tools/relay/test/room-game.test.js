@@ -219,6 +219,11 @@ function pacing(game, from = 10) {
 
 const skip = lua ? false : 'no Lua interpreter (set LUA)';
 
+test('desktop TCP preserves both players’ transitions while a frame is pending', { skip }, () => {
+  const result = spawnSync(lua, [path.join(__dirname, 'tcp-input.lua'), repository], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
 test('three games share the room: slots, names, the host\'s random table and identical frames', { skip }, async () => {
   const relay = await startRelay();
   const games = [];

@@ -145,7 +145,21 @@ function recording.tick_status(paused)
 end
 
 local key_bits = {{"u", 0x80}, {"d", 0x40}, {"l", 0x20}, {"r", 0x10}, {"c", 8}, {"b", 4}, {"f", 2}}
+-- Replays and network frames use the same seven keys. Both values of the low
+-- (padding) bit decode to the same letters, including in legacy TCP packets.
+local packed_keys, unpacked_keys = {}, {}
+for value = 0, 254, 2 do
+    local letters = ""
+    for _, bit in ipairs(key_bits) do
+        if math.floor(value / bit[2]) % 2 == 1 then letters = letters .. bit[1] end
+    end
+    packed_keys[letters] = value
+    unpacked_keys[value], unpacked_keys[value + 1] = letters, letters
+end
 function recording.pack_keys(letters)
+    local packed = packed_keys[letters]
+    if packed then return packed end
+    -- A caller can supply letters in another order, or a repeated key.
     local value = 0
     for _, bit in ipairs(key_bits) do
         if letters:find(bit[1], 1, true) then value = value + bit[2] end
@@ -153,11 +167,7 @@ function recording.pack_keys(letters)
     return value
 end
 function recording.unpack_keys(value)
-    local letters = {}
-    for _, bit in ipairs(key_bits) do
-        if math.floor(value / bit[2]) % 2 == 1 then letters[#letters + 1] = bit[1] end
-    end
-    return table.concat(letters)
+    return unpacked_keys[value] or unpacked_keys[math.floor(value) % 256] or ""
 end
 -- Function-key flags of byte 8.
 recording.function_bits = {[3] = 4, [6] = 0x10, [7] = 0x20, [8] = 0x40, [9] = 0x80}
